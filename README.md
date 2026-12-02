@@ -48,11 +48,12 @@ The CCTV screen uses the bundled `public/cctv/classroom-stock-demo.mp4` clip,
 not an actual campus camera stream. The player labels it as stock classroom
 demo footage.
 
-Hermes chat and dispatch currently use the project's Groq-compatible backend
-adapter. The upstream Hermes Agent source is
-[NousResearch/hermes-agent](https://github.com/NousResearch/hermes-agent).
-The local Hermes binary is optional; without it, the backend reports
-`CLOUD_HYBRID` and uses the configured Groq API.
+Hermes chat and ticket planning use the Ecominds model adapter. By default it
+calls Groq with the backend's `GROQ_API_KEY`. To run locally, set
+`HERMES_PROVIDER=ollama` and `HERMES_MODEL=llama3.2:3b` in the project
+`.env`, install the model with `ollama pull llama3.2:3b`, start Ollama,
+and restart the backend. The adapter sends requests directly to the model.
+`/api/hermes/status` shows which provider and model are configured.
 
 The Windows `setup.bat` and `start.bat` scripts can install and launch the
 project as well.

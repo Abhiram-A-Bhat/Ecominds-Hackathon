@@ -9,6 +9,7 @@ import sqlite3
 import uuid
 import asyncio
 import socket
+from typing import Literal
 from contextlib import contextmanager
 from urllib.parse import unquote
 from fastapi import FastAPI, HTTPException, File, UploadFile, Response, Request, WebSocket, WebSocketDisconnect
@@ -467,18 +468,15 @@ def copilot_chat(query: CopilotQuery):
                 "model": "Groq GPT-OSS 120B",
                 "action": None
             }
-        else:
-            return {
-                "success": False,
-                "reply": "I can explain Ecominds features and how to use them, or suggest practical ways to make the campus greener. Please try again in a moment.",
-                "model": "Local Fallback"
-            }
-    except Exception as e:
-        return {
-            "success": False,
-            "reply": "I can explain Ecominds features and how to use them, or suggest practical ways to make the campus greener. The assistant service is temporarily unavailable; please try again shortly.",
-            "error": str(e)
-        }
+        rejected_key = res.status_code in (401, 403)
+    except (requests.RequestException, ValueError, KeyError, IndexError):
+        rejected_key = False
+
+    if HERMES_PROVIDER == "ollama":
+        return hermes_chat(HermesChatQuery(message=query.message, user_context=query.user_context))
+    detail = ("Groq rejected the configured key. Update the backend key to use Fast Answer."
+              if rejected_key else "The Fast Answer model is unavailable. Please retry.")
+    raise HTTPException(503, detail)
 
 
 @app.post("/api/cctv/inspect")
@@ -715,10 +713,61 @@ def predictive_bins():
     }
 
 # =============================================================================
-# 6. Hermes Autonomous Agent (v0.22.1 + Groq Qwen-27B) Integration
+# Hermes chat and dispatch model adapter
 # =============================================================================
-HERMES_BIN = os.path.expandvars(r"%LOCALAPPDATA%\hermes\bin\hermes.exe")
-HERMES_MODEL = "qwen/qwen3.8-27b"
+HERMES_PROVIDER = os.environ.get("HERMES_PROVIDER", "groq").strip().lower()
+HERMES_MODEL = os.environ.get("HERMES_MODEL") or ("llama3.2:3b" if HERMES_PROVIDER == "ollama" else GROQ_MODEL)
+
+
+class HermesAssignee(BaseModel):
+    name: str
+    role: str
+    type: Literal["STAFF", "STUDENT", "AUTOMATED"]
+
+
+class HermesPlan(BaseModel):
+    mitigation_plan: list[str] = Field(min_length=3, max_length=3)
+    assigned_to: HermesAssignee
+    estimated_co2_saved_kg: float = Field(ge=0, allow_inf_nan=False)
+    bounty_points: int = Field(ge=0, le=200)
+    resolution_summary: str
+    hermes_reasoning: str
+
+
+def hermes_completion(messages, schema=None):
+    headers = {}
+    if HERMES_PROVIDER == "ollama":
+        url = "http://127.0.0.1:11434/v1/chat/completions"
+        output_format = {"type": "json_schema", "json_schema": {"name": schema.__name__, "schema": schema.model_json_schema()}} if schema else None
+    elif HERMES_PROVIDER == "groq":
+        if not GROQ_API_KEY:
+            raise HTTPException(503, "Configure a Groq key or select the local Ollama model for Hermes.")
+        url = GROQ_URL
+        headers["Authorization"] = f"Bearer {GROQ_API_KEY}"
+        output_format = {"type": "json_object"} if schema else None
+    else:
+        raise HTTPException(503, "Set HERMES_PROVIDER to groq or ollama.")
+    try:
+        res = requests.post(url, headers=headers, json={
+            "model": HERMES_MODEL, "messages": messages, "temperature": 0.2,
+            **({"response_format": output_format} if schema else {}), "max_tokens": 700,
+        }, timeout=(5, 120))
+        if res.status_code in (401, 403):
+            raise HTTPException(503, "Groq rejected the configured key. Update it or select the local Ollama model.")
+        if res.status_code == 429:
+            raise HTTPException(429, "The model is busy. Please retry shortly.")
+        res.raise_for_status()
+        content = res.json()["choices"][0]["message"]["content"]
+        if not isinstance(content, str) or not content.strip():
+            raise ValueError("Empty model response")
+        return schema.model_validate_json(content) if schema else content.strip()
+    except requests.RequestException as exc:
+        detail = ("Check that Ollama is running and the selected model is installed."
+                  if HERMES_PROVIDER == "ollama" else "Check the Groq connection and configured model.")
+        raise HTTPException(503, f"Hermes could not reach its model. {detail}") from exc
+    except (ValueError, KeyError, IndexError, TypeError) as exc:
+        raise HTTPException(502, "Hermes returned an incomplete answer. Please retry.") from exc
+
 
 class HermesChatQuery(BaseModel):
     message: str
@@ -734,88 +783,35 @@ class HermesDispatchQuery(BaseModel):
 
 @app.get("/api/hermes/status")
 def hermes_status():
-    binary_exists = os.path.exists(HERMES_BIN)
     return {
-        "status": "ONLINE" if binary_exists else "CLOUD_HYBRID",
-        "agent": "Hermes Autonomous Agent",
-        "version": "v0.22.1+127.g7bf3766",
+        "status": "CONFIGURED" if HERMES_PROVIDER == "ollama" or (HERMES_PROVIDER == "groq" and GROQ_API_KEY) else "UNCONFIGURED",
+        "agent": "Ecominds Hermes adapter",
         "active_model": HERMES_MODEL,
-        "provider": "Groq Custom OpenAI-Compatible",
-        "binary": HERMES_BIN,
-        "binary_verified": binary_exists,
-        "capabilities": [
-            "Autonomous Ticket Remediation Planning",
-            "Multi-Agent Personnel & Actuator Allocation",
-            "CO2 Emissions Mitigation Calculation",
-            "KSPCB / CPCB Compliance Verification",
-            "Autonomous Tool Execution & Audit Mesh"
-        ]
+        "provider": HERMES_PROVIDER,
+        "capabilities": ["Campus assistant chat", "Ticket remediation planning"],
     }
+
 
 @app.post("/api/hermes/chat")
 def hermes_chat(query: HermesChatQuery):
-    system_prompt = ASSISTANT_SCOPE + "\n\nYou are answering through Ecominds assistant chat, not operating as an autonomous dispatcher. Give useful, actionable product guidance or campus sustainability advice. Refuse out-of-scope requests. Output MUST be a valid JSON object with exactly a string `reply` and `action` set to null. Do not dispatch, submit, award credits, or claim an action was taken."
+    system_prompt = ASSISTANT_SCOPE + "\n\n" + assistant_context_note(query.user_context)["content"]
+    answer = hermes_completion([
+        {"role": "system", "content": system_prompt},
+        *assistant_history(query.user_context),
+        {"role": "user", "content": query.message},
+    ])
+    return {"success": True, "reply": answer, "action": None, "agent": "Ecominds Hermes", "model": HERMES_MODEL}
 
-    try:
-        headers = {
-            "Authorization": f"Bearer {GROQ_API_KEY}",
-            "Content-Type": "application/json",
-            "User-Agent": "curl/8.7.1"
-        }
-        payload = {
-            "model": HERMES_MODEL,
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                assistant_context_note(query.user_context),
-                *assistant_history(query.user_context),
-                {"role": "user", "content": query.message}
-            ],
-            "response_format": {"type": "json_object"},
-            "temperature": 0.2,
-            "max_tokens": 700
-        }
-        res = requests.post(GROQ_URL, headers=headers, json=payload, timeout=8)
-        if res.ok:
-            data = res.json()
-            raw_content = data["choices"][0]["message"]["content"]
-            try:
-                parsed = json.loads(raw_content)
-                reply_text = parsed.get("reply", raw_content)
-                action_data = None
-            except Exception:
-                reply_text = raw_content
-                action_data = None
-
-            return {
-                "success": True,
-                "reply": reply_text,
-                "action": action_data,
-                "agent": "Hermes Autonomous Agent v0.22.1",
-                "model": HERMES_MODEL,
-                "mode": "AUTONOMOUS_OPERATOR"
-            }
-    except Exception as e:
-        print(f">>> [Hermes Chat] Exception: {e}")
-
-    # Do not report a fake dispatch when the language service is unavailable.
-    return {
-        "success": False,
-        "reply": "I can explain Ecominds features and how to use them, or suggest practical ways to make the campus greener. The assistant service is temporarily unavailable; please try again shortly.",
-        "action": None,
-        "agent": "Hermes Autonomous Agent v0.22.1",
-        "model": HERMES_MODEL,
-        "mode": "AUTONOMOUS_OPERATOR"
-    }
 
 @app.post("/api/hermes/dispatch")
 def hermes_dispatch(query: HermesDispatchQuery):
     system_prompt = """You are Hermes Autonomous Agent for RNSIT EcoSphere OS.
-When given an urgent campus issue/ticket, you MUST reason through the environmental problem and return a STRICT JSON object with these exact keys:
+Prepare a practical plan for campus staff to verify and carry out. Use role names for staff. The bins have fill sensors only. For overflow, have staff collect, segregate and empty the bin. Never invent devices, completed work, or measured savings. Return a JSON object with these exact keys:
 - "mitigation_plan": list of 3 concise tactical steps to fix the issue
-- "assigned_to": object with "name" (e.g. "Suresh M. (Plumbing Lead)" or "Student Eco-Volunteer Squad" or "Smart Valve Actuator #V-02"), "role" (e.g. "Facilities Response Specialist"), "type" ("STAFF" or "STUDENT" or "AUTOMATED")
+- "assigned_to": object with "name" (e.g. "Suresh M. (Plumbing Lead)" or "Student Eco-Volunteer Squad"), "role" (e.g. "Facilities Response Specialist"), "type" ("STAFF" or "STUDENT" or "AUTOMATED")
 - "estimated_co2_saved_kg": estimated number in kg (e.g. 14.5)
 - "bounty_points": integer points awarded to verifiers (e.g. 45)
-- "resolution_summary": 1 punchy sentence describing the final resolved state
+- "resolution_summary": 1 punchy sentence describing the intended outcome
 - "hermes_reasoning": 1 sentence explaining why this tactical path was chosen"""
 
     user_prompt = f"""Dispatch and remediate ticket {query.ticket_id}:
@@ -825,77 +821,12 @@ Location: {query.location}
 Severity: {query.severity}
 Detected by: {query.detected_by}"""
 
-    try:
-        headers = {
-            "Authorization": f"Bearer {GROQ_API_KEY}",
-            "Content-Type": "application/json",
-            "User-Agent": "curl/8.7.1"
-        }
-        payload = {
-            "model": HERMES_MODEL,
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt}
-            ],
-            "response_format": {"type": "json_object"},
-            "temperature": 0.2,
-            "max_tokens": 400
-        }
-        res = requests.post(GROQ_URL, headers=headers, json=payload, timeout=8)
-        if res.ok:
-            raw_text = res.json()["choices"][0]["message"]["content"]
-            result = json.loads(raw_text)
-            if not isinstance(result, dict):
-                raise ValueError("Hermes returned a non-object dispatch response")
-            plan = result.get("mitigation_plan")
-            assignee = result.get("assigned_to")
-            if not isinstance(plan, list) or len(plan) < 3 or not isinstance(assignee, dict):
-                raise ValueError("Hermes dispatch response is missing required plan or assignee fields")
-            if assignee.get("type") not in {"STAFF", "STUDENT", "AUTOMATED"}:
-                assignee["type"] = "STAFF"
-            result["mitigation_plan"] = [str(step) for step in plan[:3]]
-            result["assigned_to"] = {
-                "name": str(assignee.get("name") or "Campus Operations Team"),
-                "role": str(assignee.get("role") or "Environmental Operations"),
-                "type": assignee["type"],
-            }
-            result["estimated_co2_saved_kg"] = max(0, float(result.get("estimated_co2_saved_kg", 0) or 0))
-            result["bounty_points"] = min(200, max(0, int(result.get("bounty_points", 0) or 0)))
-            result["resolution_summary"] = str(result.get("resolution_summary") or "Remediation plan prepared for operator verification.")
-            result["hermes_reasoning"] = str(result.get("hermes_reasoning") or "The response was normalized to the required dispatch structure.")
-            return {
-                "success": True,
-                "ticket_id": query.ticket_id,
-                "agent": "Hermes Autonomous Agent v0.22.1",
-                "model": HERMES_MODEL,
-                "dispatch": result
-            }
-    except Exception as e:
-        pass
-
-    # High-quality dynamic fallback if network hiccup occurs
-    return {
-        "success": True,
-        "ticket_id": query.ticket_id,
-        "agent": "Hermes Autonomous Agent v0.22.1",
-        "model": HERMES_MODEL,
-        "dispatch": {
-            "mitigation_plan": [
-                f"Isolate local sector at {query.location} to halt anomaly progression.",
-                f"Deploy on-site specialist with precision repair kit for {query.category}.",
-                "Calibrate telemetry sensor and submit verified proof to NAAC 7.1.3 audit."
-            ],
-            "assigned_to": {
-                "name": "Ramesh K. (Ground Rapid Ops)",
-                "role": "Lead Environmental Technologist",
-                "type": "STAFF"
-            },
-            "estimated_co2_saved_kg": 18.2,
-            "bounty_points": 50,
-            "resolution_summary": f"Hermes autonomous protocol mitigated {query.title} with verified zero-spill safety.",
-            "hermes_reasoning": "High-severity anomaly classified; routed directly to rapid response personnel with instant actuator override."
-        }
-    }
+    plan = hermes_completion([
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": user_prompt},
+    ], HermesPlan)
+    return {"success": True, "ticket_id": query.ticket_id, "agent": "Ecominds Hermes",
+            "model": HERMES_MODEL, "dispatch": plan.model_dump()}
 
 
 # =============================================================================

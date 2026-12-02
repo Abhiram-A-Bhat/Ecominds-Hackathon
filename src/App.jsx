@@ -149,13 +149,16 @@ function AppContent() {
 
   // Redirect to login if not authenticated
   useEffect(() => {
+    if (path === '/scanner/capture') return;
     if (!currentUser && path !== '/login') {
-      navigate('/login');
+      const returnTo = path + window.location.search + window.location.hash;
+      navigate('/login', { replace: true, state: { returnTo } });
+    } else if (currentUser && path === '/login') {
+      const returnTo = window.history.state?.returnTo;
+      const knownRoute = typeof returnTo === 'string' && Object.hasOwn(ROUTES, returnTo.split(/[?#]/)[0]);
+      navigate(knownRoute ? returnTo : '/', { replace: true });
     }
-    if (currentUser && path === '/login') {
-      navigate('/');
-    }
-  }, [currentUser, path]);
+  }, [currentUser, path, navigate]);
 
   // Shared campus-state (bins, trees, etc.)
   const [bins, setBins] = useState(() => {
@@ -546,7 +549,7 @@ function AppContent() {
         onOpen={() => setStaffBinAlerts(current => current.slice(1))}
       />
 
-      {isStudent && <GuardianAlarm onOpenMissions={openGuardians} />}
+      {isStudent && <GuardianAlarm paused={staffBinAlerts.length > 0} onOpenMissions={openGuardians} />}
       {isStudent && <PlantReminder />}
     </div>
   );

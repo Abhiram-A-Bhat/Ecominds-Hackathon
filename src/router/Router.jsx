@@ -25,10 +25,11 @@ export const Router = ({ children }) => {
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
 
-  const navigate = useCallback((to, { replace = false } = {}) => {
-    if (to === currentPath()) return;
-    window.history[replace ? 'replaceState' : 'pushState']({}, '', to);
-    setPath(to);
+  const navigate = useCallback((to, { replace = false, state = {} } = {}) => {
+    const url = new URL(to, window.location.href);
+    if (url.origin !== window.location.origin || url.href === window.location.href) return;
+    window.history[replace ? 'replaceState' : 'pushState'](state, '', url);
+    setPath(currentPath());
     setNavKey(k => k + 1);
     window.scrollTo({ top: 0, behavior: 'instant' });
   }, []);

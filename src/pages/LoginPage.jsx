@@ -10,7 +10,6 @@ import { TreeIcon as TreePine } from '@phosphor-icons/react/dist/csr/Tree';
 import { ScanIcon as ScanLine } from '@phosphor-icons/react/dist/csr/Scan';
 import { WarningCircleIcon as AlertCircle } from '@phosphor-icons/react/dist/csr/WarningCircle';
 import { useAuth } from '../contexts/AuthContext';
-import { useRouter } from '../router/Router';
 import { ThemeToggle } from '../components/ThemeToggle';
 import { BrandMark } from '../components/shell/BrandMark';
 import { INTERFACES } from '../config/demoAccounts';
@@ -43,8 +42,7 @@ function RotatingHighlight() {
 }
 
 export function LoginPage() {
-  const { login, authError, currentUser } = useAuth();
-  const { navigate } = useRouter();
+  const { login, authError } = useAuth();
   const [mode, setMode] = useState('STUDENT');
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
@@ -60,13 +58,9 @@ export function LoginPage() {
     setMode(role); setPicked(acc.id); setIdentifier(acc.id); setPassword(acc.pw);
     setStatus('loading');
     await new Promise(r => setTimeout(r, 500));
-    if (login(acc.id, acc.pw)) { setStatus('success'); setTimeout(() => navigate('/'), 380); }
+    if (login(acc.id, acc.pw)) { setStatus('success'); }
     else { setStatus('error'); setShakeKey(k => k + 1); }
   };
-
-  useEffect(() => {
-    if (currentUser && status !== 'success') navigate('/');
-  }, [currentUser, navigate, status]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -75,7 +69,6 @@ export function LoginPage() {
     const ok = login(identifier.trim(), password);
     if (ok) {
       setStatus('success');
-      setTimeout(() => navigate('/'), 450);
     } else {
       setStatus('error');
       setShakeKey(k => k + 1);

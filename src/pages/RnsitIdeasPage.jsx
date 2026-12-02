@@ -489,7 +489,7 @@ export const RnsitIdeasPage = ({ userCredits, setUserCredits, onOpenActionMesh }
                   <span className="text-xl">🤖</span>
                   <div>
                     <div className="text-xs font-bold text-purple-200">Hermes Autonomous Dispatch Mesh</div>
-                    <div className="text-[10px] text-slate-400">Hermes Agent v0.22.1 (Groq Qwen-27B) autonomously routed this ticket into the live campus response queue.</div>
+                    <div className="text-[10px] text-slate-400">Open this ticket in the campus response queue to prepare a Hermes plan.</div>
                   </div>
                 </div>
                 {onOpenActionMesh && (

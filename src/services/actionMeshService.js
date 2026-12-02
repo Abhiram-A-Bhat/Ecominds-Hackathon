@@ -130,11 +130,12 @@ class ActionMeshStore {
     return true;
   }
 
-  reassignTicket(ticketId, newAssignee) {
+  reassignTicket(ticketId, newAssignee, plan) {
     this.tickets = this.tickets.map(t => {
-      if (t.id === ticketId) {
+      if (t.id === ticketId && t.status !== 'RESOLVED') {
         return {
           ...t,
+          ...(plan && { mitigationPlan: plan }),
           assignedTo: newAssignee,
           status: "IN_PROGRESS"
         };

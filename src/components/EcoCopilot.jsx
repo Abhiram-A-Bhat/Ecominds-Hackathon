@@ -403,7 +403,7 @@ export const EcoCopilot = () => {
               history: messages.slice(-10).map(({ role, text }) => ({ role, content: text })),
             },
           }),
-          signal: AbortSignal.timeout(12000),
+          signal: AbortSignal.timeout(140000),
         });
 
         if (res.ok) {
@@ -413,20 +413,21 @@ export const EcoCopilot = () => {
             text: data.reply, 
             timestamp: 'Just now',
             action: data.action,
-            agent: 'Groq 120B Copilot'
+            agent: data.agent || 'Groq 120B Copilot'
           };
           setMessages(prev => [...prev, botMsg]);
           speakText(data.reply);
 
         } else {
-          throw new Error("Server error");
+          const error = await res.json().catch(() => ({}));
+          throw new Error(error.detail || "The assistant service is unavailable. Please retry.");
         }
       }
     } catch (err) {
       // Local graceful fallback
       const fallbackMsg = {
         role: 'assistant',
-        text: "I can explain Ecominds features and how to use them, or suggest practical ways to make the campus greener. The assistant service is temporarily unavailable; please try again shortly.",
+        text: err.message || "The assistant service is unavailable. Please retry.",
         timestamp: 'Just now',
         agent: 'Ecominds Engine'
       };
@@ -651,7 +652,7 @@ export const EcoCopilot = () => {
               <div className="flex items-center gap-2 text-xs text-slate-400 p-2">
                 <div className="w-2 h-2 rounded-full bg-purple-400 animate-ping"></div>
                 <span className="font-mono text-[11px]">
-                  {agentMode === 'hermes' ? 'Hermes Agent reasoning & planning...' : 'Groq 120B reasoning at 500 T/s...'}
+                  {agentMode === 'hermes' ? 'Hermes is preparing a reply…' : 'Preparing an answer…'}
                 </span>
               </div>
             )}

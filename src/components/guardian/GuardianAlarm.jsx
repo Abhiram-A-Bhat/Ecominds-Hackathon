@@ -25,7 +25,7 @@ const MUTE_KEY = 'ecosphere_alarm_muted';
  * slide accepts it. If nobody here slides within the window, another Guardian
  * on campus takes it.
  */
-export function GuardianAlarm({ onOpenMissions }) {
+export function GuardianAlarm({ onOpenMissions, paused }) {
   const { currentUser } = useAuth();
   const seenKey = `ecosphere_alarm_seen_${currentUser?.id}`;
   const seen = useRef(null);
@@ -37,7 +37,7 @@ export function GuardianAlarm({ onOpenMissions }) {
   const [crowd] = useState(() => 3 + Math.floor(Math.random() * 5));
   const [dist, setDist] = useState(120);
 
-  const task = queue[0];
+  const task = paused ? null : queue[0];
 
   const ringingId = useRef(null);
   useEffect(() => { ringingId.current = task?.id ?? null; }, [task?.id]);
@@ -66,7 +66,7 @@ export function GuardianAlarm({ onOpenMissions }) {
 
   // Sound + countdown while ringing
   useEffect(() => {
-    if (!task || phase !== 'ringing') { stopAlarm(); return; }
+    if (!task || phase !== 'ringing') return;
     setLeft(WINDOW_S);
     setDist(80 + Math.floor(Math.random() * 300));
     if (!muted) startAlarm();
@@ -84,7 +84,7 @@ export function GuardianAlarm({ onOpenMissions }) {
     return () => { clearInterval(iv); stopAlarm(); };
   }, [task?.id, phase]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => { if (muted) stopAlarm(); else if (task && phase === 'ringing') startAlarm(); }, [muted]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (task && muted) stopAlarm(); else if (task && phase === 'ringing') startAlarm(); }, [muted]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => stopAlarm(), []);
 
   const next = () => { setQueue(q => q.slice(1)); setPhase('ringing'); setResult(null); };

@@ -2,13 +2,15 @@ import React, { useEffect } from 'react';
 import { TrashIcon as Trash } from '@phosphor-icons/react/dist/csr/Trash';
 import { MapPinIcon as MapPin } from '@phosphor-icons/react/dist/csr/MapPin';
 import { XIcon as X } from '@phosphor-icons/react/dist/csr/X';
+import { useAuth } from '../contexts/AuthContext';
 import { Link } from '../router/Router';
 import { startAlarm, stopAlarm } from '../utils/alarmSound';
 
 export function StaffBinAlarm({ alert, onDismiss, onOpen }) {
+  const { isStudent } = useAuth();
   useEffect(() => {
-    if (alert) startAlarm();
-    else stopAlarm();
+    if (!alert) return;
+    startAlarm();
     return () => stopAlarm();
   }, [alert?.key, alert]);
 
@@ -41,12 +43,12 @@ export function StaffBinAlarm({ alert, onDismiss, onOpen }) {
           <div style={{ width: `${Math.max(0, Math.min(100, level))}%`, background: 'linear-gradient(90deg, var(--role-hi), var(--role))' }} />
         </div>
         <p style={{ margin: '0 0 18px', color: 'var(--text-2)', fontSize: 13, lineHeight: 1.5 }}>
-          Please clear the bin and confirm collection in Ground Ops.
+          {isStudent ? 'Check the map for another bin nearby.' : 'Please clear the bin and confirm collection in Ground Ops.'}
         </p>
         <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
           <button type="button" className="btn-ghost" onClick={onDismiss} style={{ padding: '10px 14px' }}>Dismiss</button>
-          <Link to="/cleaner-ops" className="btn-eco" onClick={onOpen} style={{ padding: '10px 16px', color: '#fff', textDecoration: 'none' }}>
-            Open collection route
+          <Link to={isStudent ? "/bins" : "/cleaner-ops"} className="btn-eco" onClick={onOpen} style={{ padding: '10px 16px', color: '#fff', textDecoration: 'none' }}>
+            {isStudent ? 'Open bins map' : 'Open collection route'}
           </Link>
         </div>
       </section>

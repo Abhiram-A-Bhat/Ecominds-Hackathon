@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { actionMesh } from '../services/actionMeshService';
 import { dispatchWithHermesAgent } from '../services/hermesService';
 import { triggerEcoCelebration } from '../utils/ecoCelebration';
-import { Link, useRouter } from '../router/Router';
+import { useRouter } from '../router/Router';
 import { useAuth } from '../contexts/AuthContext';
 
 export function ActionMeshCenter({
@@ -19,6 +19,7 @@ export function ActionMeshCenter({
   const [tickets, setTickets] = useState(actionMesh.getTickets());
   const [filter, setFilter] = useState('ACTIVE'); // 'ACTIVE' | 'RESOLVED' | 'ALL'
   const [hermesLoading, setHermesLoading] = useState({});
+  const [dispatchErrors, setDispatchErrors] = useState({});
   const { currentUser } = useAuth();
   const rewardKey = `ecominds_actionmesh_rewards_${currentUser?.id || 'guest'}`;
   const [rewardedTickets, setRewardedTickets] = useState(() => {
@@ -36,49 +37,13 @@ export function ActionMeshCenter({
     if (ticket.status === 'RESOLVED') return;
     if (hermesLoading[ticket.id]) return;
     setHermesLoading(prev => ({ ...prev, [ticket.id]: true }));
+    setDispatchErrors(prev => ({ ...prev, [ticket.id]: null }));
     try {
       const res = await dispatchWithHermesAgent(ticket);
-      if (res && res.dispatch) {
-        const d = res.dispatch;
-        if (!actionMesh.resolveTicket(ticket.id, `🤖 Resolved by Hermes Agent: ${d.resolution_summary || 'Tactical remediation executed.'}`)) return;
-        // Mutate dependent state
-        if (ticket.category === 'IOT_SURGE' && ticket.targetEntityId && onEmptyBin) {
-          onEmptyBin(ticket.targetEntityId);
-        } else if (ticket.category === 'FLORA_HEALTH' && ticket.targetEntityId && setTrees) {
-          setTrees(prev => prev.map(t => {
-            if (t.id === ticket.targetEntityId) {
-              return { ...t, health: 'Flourishing', waterDueInHours: 24, lastWatered: 'Just now' };
-            }
-            return t;
-          }));
-        }
-
-        // Reassign & Resolve with Hermes plan
-        actionMesh.reassignTicket(ticket.id, {
-          name: d.assigned_to?.name || "Hermes Rapid Actuator Unit",
-          role: d.assigned_to?.role || "Autonomous Operator",
-          id: `HERMES-${Math.floor(100 + Math.random() * 900)}`,
-          type: d.assigned_to?.type || "AUTOMATED"
-        });
-
-        const alreadyRewarded = rewardedTickets.has(ticket.id);
-        if (!alreadyRewarded) {
-          const nextRewards = new Set([...rewardedTickets, ticket.id]);
-          localStorage.setItem(rewardKey, JSON.stringify([...nextRewards]));
-          setRewardedTickets(nextRewards);
-        }
-        const verifiedPoints = alreadyRewarded ? 0 : Math.min(50, Math.max(0, Number(d.bounty_points) || 0));
-        setUserCredits(c => c + verifiedPoints);
-        if (onAddXp && !alreadyRewarded) onAddXp(80);
-        triggerEcoCelebration({
-          title: '🤖 Hermes Executed!',
-          message: `Autonomous action dispatched: ${d.resolution_summary || 'Tactical eco-remediation completed.'}`,
-          points: verifiedPoints,
-          badge: `+${verifiedPoints} EcoCredits`
-        });
-      }
+      const plan = res.dispatch;
+      actionMesh.reassignTicket(ticket.id, { ...plan.assigned_to, id: `HERMES-${ticket.id}` }, plan.mitigation_plan);
     } catch (err) {
-      console.error("Hermes dispatch failed:", err);
+      setDispatchErrors(prev => ({ ...prev, [ticket.id]: err.message }));
     } finally {
       setHermesLoading(prev => ({ ...prev, [ticket.id]: false }));
     }
@@ -174,11 +139,11 @@ export function ActionMeshCenter({
                 background: 'rgba(52,211,153,0.12)', color: '#34d399', border: '1px solid rgba(52,211,153,0.25)',
                 padding: '2px 8px', borderRadius: 99, fontSize: 11, fontWeight: 800
               }}>
-                Closed-Loop Auto Resolution
+                Campus dispatch
               </span>
             </div>
             <div style={{ fontSize: 11, color: '#7ea893', marginTop: 3 }}>
-              Detects campus anomalies ➔ Automatically assigns staff, students, or actuators ➔ Executes inter-dependent resolution.
+              Generate a response plan, review the assignment and confirm completion after the work is done.
             </div>
           </div>
 
@@ -346,7 +311,7 @@ export function ActionMeshCenter({
                     <div style={{ fontWeight: 800, color: '#34d399', marginBottom: 2 }}>
                       ⚡ Autonomous Resolution Pipeline:
                     </div>
-                    <div>{t.automatedResolution}</div>
+                    {t.mitigationPlan ? <ol>{t.mitigationPlan.map((step, index) => <li key={index}>{step}</li>)}</ol> : <div>{t.automatedResolution}</div>}
                     <div style={{ color: '#e2f5ec', fontWeight: 600, marginTop: 4 }}>
                       Impact: {t.impactMetric}
                     </div>
@@ -382,7 +347,7 @@ export function ActionMeshCenter({
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                       {!isResolved ? (
                         <>
-                          {/* Hermes Autonomous Agent Button */}
+                          {dispatchErrors[t.id] && <p role="alert">{dispatchErrors[t.id]}</p>}
                           <button
                             onClick={() => handleHermesDispatch(t)}
                             disabled={hermesLoading[t.id]}
@@ -400,7 +365,7 @@ export function ActionMeshCenter({
                           >
                             <span>{hermesLoading[t.id] ? '⏳ Hermes Reasoning...' : '🤖 Hermes Autonomous Dispatch'}</span>
                             <span style={{ fontSize: 9, opacity: 0.9, background: 'rgba(0,0,0,0.25)', padding: '1px 5px', borderRadius: 6 }}>
-                              {rewardedTickets.has(t.id) ? 'No repeat reward' : 'Up to +50 PTS'}
+                              {t.mitigationPlan ? 'Refresh plan' : 'Prepare plan'}
                             </span>
                           </button>
 
