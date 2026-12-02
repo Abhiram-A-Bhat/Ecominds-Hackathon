@@ -472,8 +472,6 @@ def copilot_chat(query: CopilotQuery):
     except (requests.RequestException, ValueError, KeyError, IndexError):
         rejected_key = False
 
-    if HERMES_PROVIDER == "ollama":
-        return hermes_chat(HermesChatQuery(message=query.message, user_context=query.user_context))
     detail = ("Groq rejected the configured key. Update the backend key to use Fast Answer."
               if rejected_key else "The Fast Answer model is unavailable. Please retry.")
     raise HTTPException(503, detail)

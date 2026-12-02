@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { IconZap, IconCpu, IconAlertTriangle, IconCheckCircle, IconUtensils } from './Icons';
-import { queryHermesAgent, transcribeVoiceAudio } from '../services/hermesService';
+import { getHermesStatus, queryHermesAgent, transcribeVoiceAudio } from '../services/hermesService';
 import { useAuth } from '../contexts/AuthContext';
 
 export const EcoCopilot = () => {
@@ -372,57 +372,39 @@ export const EcoCopilot = () => {
     setIsLoading(true);
     setVoiceError(null);
 
+    const context = {
+      name: currentUser?.name,
+      role: currentUser?.role,
+      credits: currentUser?.credits,
+      current_page: window.location.pathname,
+      history: messages.slice(-10).map(({ role, text }) => ({ role, content: text })),
+    };
     try {
-      if (agentMode === 'hermes') {
-        const data = await queryHermesAgent(query, {
-          role: currentUser?.role,
-          current_page: window.location.pathname,
-          history: messages.slice(-10).map(({ role, text }) => ({ role, content: text })),
+      let data;
+      let useHermes = agentMode === 'hermes';
+      if (!useHermes) {
+        const res = await fetch('/api/copilot', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ message: query, user_context: context }),
+          signal: AbortSignal.timeout(15000),
         });
-
-        const botMsg = {
-          role: 'assistant',
-          text: data.reply,
-          timestamp: 'Just now',
-          agent: data.agent || 'Hermes Agent v0.22.1',
-          isHermes: true,
-        };
-        setMessages(prev => [...prev, botMsg]);
-        speakText(data.reply);
-      } else {
-        const res = await fetch("/api/copilot", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            message: query,
-            user_context: {
-              name: currentUser?.name,
-              role: currentUser?.role,
-              credits: currentUser?.credits,
-              current_page: window.location.pathname,
-              history: messages.slice(-10).map(({ role, text }) => ({ role, content: text })),
-            },
-          }),
-          signal: AbortSignal.timeout(140000),
-        });
-
-        if (res.ok) {
-          const data = await res.json();
-          const botMsg = { 
-            role: 'assistant', 
-            text: data.reply, 
-            timestamp: 'Just now',
-            action: data.action,
-            agent: data.agent || 'Groq 120B Copilot'
-          };
-          setMessages(prev => [...prev, botMsg]);
-          speakText(data.reply);
-
-        } else {
-          const error = await res.json().catch(() => ({}));
-          throw new Error(error.detail || "The assistant service is unavailable. Please retry.");
+        data = await res.json();
+        if (!res.ok || !data.success) {
+          const status = await getHermesStatus();
+          if (status.provider !== 'ollama') throw new Error(data.detail || data.reply || 'Fast Answer is unavailable.');
+          useHermes = true;
         }
       }
+      if (useHermes) data = await queryHermesAgent(query, context);
+      setMessages(prev => [...prev, {
+        role: 'assistant',
+        text: data.reply,
+        timestamp: 'Just now',
+        agent: data.agent || (useHermes ? 'Ecominds Hermes' : 'Groq Copilot'),
+        isHermes: useHermes,
+      }]);
+      speakText(data.reply);
     } catch (err) {
       // Local graceful fallback
       const fallbackMsg = {
